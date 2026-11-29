@@ -519,12 +519,14 @@ root:
 First pick the right set. The diffs at the top of `patches/` are cut against Chromium 150
 (Electron 43.x); `patches/electron-44/` holds the same patches re-anchored for Chromium 152
 (Electron 44.x). All four differ, and the 150 versions reject on 152 -- do not force-fit
-them across.
+them across. `patches/electron-45/` holds them re-anchored for Chromium 156 (Electron 45.x),
+together with seven patches that are new in that set.
 
 | Target | Patch set | macOS GPU guard |
 |---|---|---|
 | Electron 43.x (Chromium 150) | `patches/` | required on macOS |
 | Electron 44.x (Chromium 152) | `patches/electron-44/` | **do not apply** -- obsolete |
+| Electron 45.x (Chromium 156) | `patches/electron-45/` | **do not apply** -- obsolete |
 
 **Windows:**
 
@@ -550,6 +552,21 @@ git apply /path/to/frame-cap-patch.diff
 cd ~/electron/src
 git apply /path/to/macos-gpu-crash-patch.diff
 ```
+
+**Electron 45.x only (additionally, after the three above, in this order):**
+
+```bash
+git apply /path/to/keyup-patch.diff
+git apply /path/to/pointer-lock-esc-cooldown-patch.diff
+git apply /path/to/skip-canvas-perf-sampling-patch.diff
+git apply /path/to/cache-vsync-interval-patch.diff
+git apply /path/to/mac-gpu-backpressure-patch.diff
+git apply /path/to/audioparam-coalesce-patch.diff
+git apply /path/to/frame-cap-precise-release-patch.diff
+```
+
+`keyup-patch.diff` is an upstream back-port; the other six add switches that are off by
+default (see `patches/electron-45/README.md`).
 
 The frame cap's runtime-adjustment half lives in the Electron repo, so it applies from
 `src/electron` rather than the Chromium root:
@@ -625,6 +642,10 @@ is_official_build = true
 use_remoteexec = false
 use_reclient = false
 ```
+
+From Electron 45 on, the release zips are additionally compiled with a PGO profile recorded
+while playing Krunker. A build made with the `args.gn` above uses Electron's stock profile
+instead.
 
 ### Generate build files
 
@@ -1164,9 +1185,20 @@ target -- all four differ between sets, and the Chromium 150 versions reject on 
 - No macOS GPU-crash guard -- the upstream call site is gone, so the patch is obsolete and
   will reject. Do not carry it forward.
 
+**`patches/electron-45/` -- re-anchored for Chromium 156 (Electron 45.x):**
+
+- `ws-priority-patch.diff`, `frame-pacing-patch.diff`, `frame-cap-patch.diff` (from the `src` root)
+- `frame-cap-electron-patch.diff` (from `src/electron`)
+- `keyup-patch.diff` -- upstream back-port: movement keys no longer stick after Esc or a handled keybind
+- `pointer-lock-esc-cooldown-patch.diff`, `skip-canvas-perf-sampling-patch.diff`,
+  `cache-vsync-interval-patch.diff`, `mac-gpu-backpressure-patch.diff`,
+  `audioparam-coalesce-patch.diff`, `frame-cap-precise-release-patch.diff` -- opt-in
+  switches, off by default (all from the `src` root)
+
 Verified milestones: input-priority and frame-pacing on 148 / Electron v42.5.1 and 150 /
 Electron v43.0.0; the full four-patch set on 150 / Electron v43.0.0 and 152 / Electron
-v44.0.0; the macOS GPU-crash guard on 150 / Electron v43.0.0 only. Line numbers may shift
+v44.0.0; the eleven-patch set on 156 / Electron v45.4.1; the macOS GPU-crash guard on 150 /
+Electron v43.0.0 only. Line numbers may shift
 between versions; regenerate against the real checkout if `git apply` reports drift.
 
 ---
