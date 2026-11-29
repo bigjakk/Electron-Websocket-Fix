@@ -9,7 +9,7 @@ This is critical for competitive browser-based games (like [Krunker](https://kru
 
 Pre-built patched binaries for **Windows x64**, **Linux x64**, and **macOS arm64** are available on the [Releases page](https://github.com/bigjakk/Electron-Websocket-Fix/releases). Each release targets a specific Electron version — download the asset matching your platform from the release you need.
 
-All builds are full release builds (`is_official_build = true`) with maximum optimizations. Additional versions can be built from source -- see [`BUILD-GUIDE.md`](BUILD-GUIDE.md).
+All builds are full release builds (`is_official_build = true`) with maximum optimizations. From Electron 45 on they are also compiled with a PGO profile recorded while playing Krunker (see [Profile-guided builds](#profile-guided-builds)). Additional versions can be built from source -- see [`BUILD-GUIDE.md`](BUILD-GUIDE.md).
 
 ## The Problem
 
@@ -36,9 +36,10 @@ This regression was introduced in Chromium 84 when `PrioritizeCompositingAfterIn
 
 ## The Fix
 
-The latest builds apply **three complementary patches**. A fourth, macOS-only crash
+The latest builds apply **three complementary patches**, plus a keyup fix and six opt-in
+switches that are new in the Electron 45 set (section 5). A fourth, macOS-only crash
 guard was required for the Electron 43.x builds; it is obsolete from Chromium 151
-onward and is **not** applied to the Electron 44 builds — see section 4.
+onward and is **not** applied to the Electron 44 or 45 builds — see section 4.
 
 ### 1. Input priority (this project)
 
@@ -119,6 +120,9 @@ max-pending-swaps to exceed 1 (`MaxPendingSwapsForDeadline`), which would loosen
 it fired; it does not, because `kAllowMultipleSwapsPerVsync` is disabled by default and
 `BackToBackBeginFrameSource` emits `BeginFrameArgs` with no `possible_deadlines`.
 
+On the Electron v45.4.1 / Chromium 156 builds the cap held at 60, 144 and 240 on Windows,
+macOS and Linux.
+
 > **Known limitation — do not co-emit with `CustomMaxPendingFrames:count/N` where N >= 2.** The two features don't merely cancel out, they *invert*: measured rAF rates **rise** as the cap tightens. On a machine whose depth-2 uncapped ceiling is 551 FPS, a cap of 285 gave 555, 240 gave 666, 120 gave 804, 60 gave 1008, and 30 gave 1381.
 >
 > This is by design, not a bug in the implementation: `CustomMaxPendingFrames` exists to let the renderer run *ahead* of the draw loop, and this cap works by *pacing* that same draw loop. The decoupling happens in cc's scheduler in the renderer process, upstream of anything `DisplayScheduler` can influence, so no change confined to viz can fix it. Use one feature or the other — at the default `count/1`, the cap behaves correctly.
@@ -137,12 +141,39 @@ if (auto* ebfs = external_begin_frame_source())
 
 Windows and Linux are unaffected and don't need this patch. See [`patches/macos-gpu-crash-patch.diff`](patches/macos-gpu-crash-patch.diff).
 
-> **Obsolete from Chromium 151 onward — do not apply it to Electron 44 builds.** The
+> **Obsolete from Chromium 151 onward — do not apply it to Electron 44 or 45 builds.** The
 > unguarded deref exists in `branch-heads/7871` only; it is absent from 7900, 7938 and
 > 7977. Upstream `f0d1fd614eefb` did not add a null check — it moved the DisplayLink
 > switch into `ExternalBeginFrameSourceMojoMac` and deleted the call site outright, so on
 > Chromium 152 every remaining Mac use of `external_begin_frame_source()` in that file is
 > already guarded. The patch stays in the repo for any further Electron 43.x build.
+
+### 5. New in the Electron 45 set
+
+**Keyup fix** (always on, an upstream back-port): after Esc or a `preventDefault()`ed keybind, only that key's keyup is swallowed, so movement keys no longer stick. See [`patches/electron-45/keyup-patch.diff`](patches/electron-45/keyup-patch.diff).
+
+**Opt-in switches**, off by default:
+
+| Switch | Platforms | What it does | Observed in testing |
+|---|---|---|---|
+| `KccNoPointerLockEscCooldown` | all | No 1.25 s wait before the pointer can lock again after Esc | A re-lock 34 ms after Esc succeeds |
+| `KccSkipCanvasPerfSampling` | all | Blink's canvas metrics sampler never runs | Sampler calls drop to 0 |
+| `KccCacheVsyncInterval` | Windows | With `--disable-gpu-vsync`, the display-config query runs once a second, not on every present | 8 calls instead of 18,019 in 8 s |
+| `KccMacFineGpuBackpressure` | macOS | The GPU process checks every 0.25 ms for the previous frame, instead of every 1 to 2 ms | About 3 times the uncapped frame rate on light pages |
+| `KccAudioParamCoalesce` | all | Same-time `setTargetAtTime` events no longer pile up while the AudioContext is suspended | The event list stays flat |
+| `KccFrameCapPreciseRelease` | Windows | Under a cap the compositor thread sleeps through the hold instead of spinning | 2 % of a core instead of 98 % at a 144 cap |
+
+Chromium keeps only the last `--enable-features`, so put everything in one value, together with `CustomFrameCap` / `CustomMaxPendingFrames` if you use them. A switch for another platform is ignored. All six:
+
+```
+--enable-features=KccNoPointerLockEscCooldown,KccSkipCanvasPerfSampling,KccCacheVsyncInterval,KccMacFineGpuBackpressure,KccAudioParamCoalesce,KccFrameCapPreciseRelease
+```
+
+Each switch has its own diff in [`patches/electron-45/`](patches/electron-45/); the risks and limits are in the [README](patches/electron-45/README.md) there.
+
+### Profile-guided builds
+
+Electron's release builds are compiled with a PGO (profile-guided optimization) profile recorded on benchmarks, with no WebGL in it. From Electron 45 on, each release zip here is compiled with a PGO profile recorded on that platform while playing Krunker, merged with Electron's stock one. In testing the game ran 16 to 28 % faster on Windows, about 7 % on Linux and about 4 % on macOS. A build from source with the steps below uses Electron's stock profile.
 
 ### Which patch set to apply
 
@@ -150,11 +181,14 @@ The diffs at the top of [`patches/`](patches/) are cut against Chromium 150 (Ele
 [`patches/electron-44/`](patches/electron-44/) holds the same patches re-anchored for
 Chromium 152 (Electron 44.x). All four differ from their Chromium 150 counterparts, and the
 150 versions reject on 152 — pick the set that matches your target, don't force-fit.
+[`patches/electron-45/`](patches/electron-45/) holds them re-anchored for Chromium 156
+(Electron 45.x), together with the seven patches of section 5.
 
 | Target | Patch set | macOS GPU guard |
 |---|---|---|
 | Electron 43.x (Chromium 150) | [`patches/`](patches/) | required on macOS |
 | Electron 44.x (Chromium 152) | [`patches/electron-44/`](patches/electron-44/) | **do not apply** -- obsolete |
+| Electron 45.x (Chromium 156) | [`patches/electron-45/`](patches/electron-45/) | **do not apply** -- obsolete |
 
 The one substantive port between them: `Display::DisableSwapUntilResize()` was deleted
 upstream in Chromium 152, so the frame cap's pending swap-ack flush moved into
@@ -163,7 +197,8 @@ upstream in Chromium 152, so the frame cap's pending swap-ack flush moved into
 would otherwise turn the forced swap into a silent no-op. The remaining differences are
 context re-anchors, enumerated in
 [`patches/electron-44/README.md`](patches/electron-44/README.md) for whoever bumps to the
-next milestone.
+next milestone. The 156 re-anchors are in
+[`patches/electron-45/README.md`](patches/electron-45/README.md).
 
 ### Test Results
 
@@ -196,6 +231,16 @@ electron.exe path/to/your/app
 ./electron path/to/your/app
 ```
 
+**macOS:**
+
+```bash
+Electron.app/Contents/MacOS/Electron path/to/your/app
+```
+
+The macOS zip is ad-hoc signed only. Sign and notarize it when you package your app.
+
+**Linux with NVIDIA's driver:** set `__GL_SYNC_TO_VBLANK=0` and `__GL_THREADED_OPTIMIZATIONS=1`. Without them, single WebSocket messages just over 50 ms were observed.
+
 **Higher Max FPS (optional):** add `--enable-features=CustomMaxPendingFrames:count/2` to allow 2 pending compositor frames (~+27% frame throughput in testing). Omit it for the safe default of 1.
 
 ### Option B: Replace in node_modules
@@ -207,7 +252,7 @@ mv node_modules/electron/dist node_modules/electron/dist-original
 # Extract patched version
 mkdir node_modules/electron/dist
 cd node_modules/electron/dist
-unzip path/to/electron-v44.0.0-ws-frameThrottle-frameCap2-patched-windows-x64.zip
+unzip path/to/electron-v45.4.1-kcc-patched-windows-x64.zip
 ```
 
 ### Option C: electron-builder
@@ -218,7 +263,7 @@ In `package.json`:
 {
   "build": {
     "electronDist": "path/to/extracted/dist",
-    "electronVersion": "44.0.0"
+    "electronVersion": "45.4.1"
   }
 }
 ```
@@ -268,20 +313,29 @@ e init --root=C:\electron my-build --import release      # Windows
 e sync
 
 # 3. Check out desired version
-cd src/electron && git checkout v44.0.0
+cd src/electron && git checkout v45.4.1
 cd .. && gclient sync --with_branch_heads --with_tags
 
 # 4. Apply patches -- from the Chromium src root.
-#    For Electron 44.x use patches/electron-44/; for 43.x use patches/ .
-git apply path/to/electron-44/ws-priority-patch.diff   # input priority (this repo)
-git apply path/to/electron-44/frame-pacing-patch.diff  # frame pacing (thegu5)
-git apply path/to/electron-44/frame-cap-patch.diff     # exact FPS cap (Chromium half)
+#    For Electron 45.x use patches/electron-45/; for 44.x patches/electron-44/; for 43.x patches/ .
+git apply path/to/electron-45/ws-priority-patch.diff   # input priority (this repo)
+git apply path/to/electron-45/frame-pacing-patch.diff  # frame pacing (thegu5)
+git apply path/to/electron-45/frame-cap-patch.diff     # exact FPS cap (Chromium half)
 
-# Electron 43.x macOS builds ONLY -- obsolete on Chromium 151+, skip it on 44.x
+# Electron 45.x only: the keyup fix and the six opt-in switches, in this order
+git apply path/to/electron-45/keyup-patch.diff
+git apply path/to/electron-45/pointer-lock-esc-cooldown-patch.diff
+git apply path/to/electron-45/skip-canvas-perf-sampling-patch.diff
+git apply path/to/electron-45/cache-vsync-interval-patch.diff
+git apply path/to/electron-45/mac-gpu-backpressure-patch.diff
+git apply path/to/electron-45/audioparam-coalesce-patch.diff
+git apply path/to/electron-45/frame-cap-precise-release-patch.diff
+
+# Electron 43.x macOS builds ONLY -- obsolete on Chromium 151+, skip it on 44.x and 45.x
 # git apply path/to/macos-gpu-crash-patch.diff
 
 # ...and the Electron half of the frame cap, from src/electron
-cd electron && git apply path/to/electron-44/frame-cap-electron-patch.diff && cd ..
+cd electron && git apply path/to/electron-45/frame-cap-electron-patch.diff && cd ..
 
 # 5. Configure and build
 mkdir -p out/Release
@@ -320,6 +374,8 @@ Most of these patches modify Chromium source (not Electron source), so they appl
 **macOS GPU crash guard** (macOS, Electron 43.x only) -- `components/viz/service/frame_sinks/root_compositor_frame_sink_impl.cc`:
 
 - `DisplayDidReceiveCALayerParams()` -- null-check `external_begin_frame_source()` before calling `DidReceiveNewCALayerParams()` on it; it returns null under `--disable-frame-rate-limit`, which otherwise crashes the GPU process on Chromium 150 (`7871`, all of Electron 43.x). Not needed on Chromium 151+ -- the call site is gone upstream
+
+**Electron 45 additions** (the keyup fix and the six opt-in switches) are described at the top of each diff in [`patches/electron-45/`](patches/electron-45/).
 
 ## License
 
