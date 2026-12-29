@@ -7,7 +7,7 @@ This is critical for competitive browser-based games (like [Krunker](https://kru
 
 ## Downloads
 
-Pre-built patched binaries for **Windows x64**, **Linux x64**, and **macOS arm64** are available on the [Releases page](https://github.com/bigjakk/Electron-Websocket-Fix/releases). Each release targets a specific Electron version — download the asset matching your platform from the release you need.
+Pre-built patched binaries for **Windows x64**, **Linux x64**, **macOS arm64**, and (from v45.4.1) **macOS x64** for Intel Macs are available on the [Releases page](https://github.com/bigjakk/Electron-Websocket-Fix/releases). Each release targets a specific Electron version — download the asset matching your platform from the release you need.
 
 All builds are full release builds (`is_official_build = true`) with maximum optimizations. From Electron 45 on they are also compiled with a PGO profile recorded while playing Krunker (see [Profile-guided builds](#profile-guided-builds)). Additional versions can be built from source -- see [`BUILD-GUIDE.md`](BUILD-GUIDE.md).
 
@@ -173,7 +173,7 @@ Each switch has its own diff in [`patches/electron-45/`](patches/electron-45/); 
 
 ### Profile-guided builds
 
-Electron's release builds are compiled with a PGO (profile-guided optimization) profile recorded on benchmarks, with no WebGL in it. From Electron 45 on, each release zip here is compiled with a PGO profile recorded on that platform while playing Krunker, merged with Electron's stock one. In testing the game ran 16 to 28 % faster on Windows, about 7 % on Linux and about 4 % on macOS. A build from source with the steps below uses Electron's stock profile.
+Electron's release builds are compiled with a PGO (profile-guided optimization) profile recorded on benchmarks, with no WebGL in it. From Electron 45 on, each release zip here is compiled with a PGO profile recorded on that platform while playing Krunker, merged with Electron's stock one. The macOS x64 zip is the exception: it uses Electron's stock profile. In testing the game ran 16 to 28 % faster on Windows, about 7 % on Linux and about 4 % on macOS arm64. A build from source with the steps below uses Electron's stock profile.
 
 ### Which patch set to apply
 
@@ -237,7 +237,7 @@ electron.exe path/to/your/app
 Electron.app/Contents/MacOS/Electron path/to/your/app
 ```
 
-The macOS zip is ad-hoc signed only. Sign and notarize it when you package your app.
+The macOS zips are not signed for distribution: arm64 is ad-hoc signed only, x64 is unsigned. Sign and notarize when you package your app. On Apple Silicon use the arm64 zip: the x64 one runs there under Rosetta, but about 1.4 % of WebSocket messages took over 50 ms in testing.
 
 **Linux with NVIDIA's driver:** set `__GL_SYNC_TO_VBLANK=0` and `__GL_THREADED_OPTIMIZATIONS=1`. Without them, single WebSocket messages just over 50 ms were observed.
 
